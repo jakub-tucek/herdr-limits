@@ -26,6 +26,22 @@ python3 -I scripts/install.py opencode-go-limits copilot-limits openai-status
 
 Pass `--force` when replacing an existing manually installed mod (a timestamped backup is saved under `~/.local/share/herdr-limits/backups/`).
 
+## Local provider config
+
+To hide and stop polling specific providers without editing tracked files, create `~/.config/herdr-app/limits.json` (outside this repo):
+
+```json
+{ "disabled": ["copilot"] }
+```
+
+Or whitelist only the providers you want:
+
+```json
+{ "enabled": ["openai", "claude", "antigravity", "opencode-go"] }
+```
+
+Valid provider IDs: `openai`, `claude`, `antigravity`, `opencode-go`, `copilot`. The file is re-read on each refresh cycle (every 5 minutes) and on reload.
+
 ## Checks
 
 ```sh

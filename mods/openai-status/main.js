@@ -1,6 +1,6 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, agents, theme, run, window, keys, exec, appHome, openOverlay } from "herdr";
+import { spaces, agents, theme, run, window, keys, exec, appHome, openOverlay, readTextFile } from "herdr";
 
 // One badge per subscription. Each mod's probe reads only its own local account.
 const left = (w) => Math.max(0, Math.min(100, Math.round(100 - w.usedPercent)));
@@ -63,8 +63,16 @@ const PROVIDERS = [
       .map((w) => `${copilotShort(w)} ${left(w)}%`) },
 ];
 
+function activeProviders(config) {
+  if (!config || typeof config !== "object") return PROVIDERS;
+  const enabled = Array.isArray(config.enabled) ? new Set(config.enabled) : null;
+  const disabled = Array.isArray(config.disabled) ? new Set(config.disabled) : new Set();
+  return PROVIDERS.filter((p) => (!enabled || enabled.has(p.id)) && !disabled.has(p.id));
+}
+
 export default class WorkspaceStatus extends View {
   init(_props, cx) {
+    this.providers = PROVIDERS;
     this.limits = {};
     for (const provider of PROVIDERS) this.limits[provider.id] = { data: null, error: null, busy: false, retries: 0 };
     this.refresh(cx);
@@ -72,10 +80,19 @@ export default class WorkspaceStatus extends View {
   }
 
   refresh(cx) {
-    for (const provider of PROVIDERS) {
-      this.limits[provider.id].retries = 0;
-      this.refreshOne(provider, cx);
-    }
+    cx.spawn(async (cx) => {
+      try {
+        const raw = await readTextFile(`${appHome()}/limits.json`);
+        this.providers = activeProviders(raw ? JSON.parse(raw) : null);
+      } catch (_) {
+        this.providers = PROVIDERS;
+      }
+      cx.notify();
+      for (const provider of this.providers) {
+        this.limits[provider.id].retries = 0;
+        this.refreshOne(provider, cx);
+      }
+    });
   }
 
   refreshOne(provider, cx) {
@@ -154,7 +171,7 @@ export default class WorkspaceStatus extends View {
       .when(Boolean(space?.branch), el => el.child(label("branch", space.branch)))
       .child(h_flex().gap(6).items_center().child(div().size(6).rounded(3).bg(t.dim)).child(`${list.length} agents`)
         .when(needs > 0, el => el.child(div().text_color(t.blocked).child(`· ${needs} needs you`))))
-      .children(PROVIDERS.map((provider) => this.badge(provider)))
+      .children(this.providers.map((provider) => this.badge(provider)))
       .child(div().flex_1())
       .child(div().id("palette").text_color(t.dim).on_click(() => run("app.palette")).child(this.hint(t)));
   }
