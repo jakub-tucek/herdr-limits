@@ -132,5 +132,66 @@ class ResetTests(unittest.TestCase):
         self.assertEqual(probe.reset_seconds("2026-11-10T18:39:59"), 1794335999)
 
 
+class RefreshTests(unittest.TestCase):
+    def test_proactive_refresh_when_expired(self):
+        expired = {"claudeAiOauth": {"accessToken": "old-tok", "refreshToken": "ref-1", "expiresAt": 1000}}
+        with patch("probe.read_credentials", return_value=expired), \
+                patch("probe.refresh_session", return_value="new-tok") as refresh:
+            self.assertEqual(probe.read_token(), "new-tok")
+        refresh.assert_called_once_with(failed_token="old-tok")
+
+    def test_reactive_refresh_on_401(self):
+        with patch("probe.read_token", return_value="old-tok"), \
+                patch("probe.fetch_usage", side_effect=[probe.AuthExpired("expired"), {"limits": []}]) as fetch, \
+                patch("probe.refresh_session", return_value="new-tok") as refresh:
+            result = probe.read_limits()
+        self.assertEqual(result["windows"], [])
+        refresh.assert_called_once_with(failed_token="old-tok")
+        self.assertEqual([c.args[0] for c in fetch.call_args_list], ["old-tok", "new-tok"])
+
+    def test_refresh_session_updates_keychain_with_rotated_token(self):
+        stored = {"mcpOAuth": {}, "claudeAiOauth": {
+            "accessToken": "old-tok", "refreshToken": "ref-1", "expiresAt": 1000,
+        }}
+        written = {}
+
+        def capture_write(payload):
+            written.update(payload)
+            return True
+
+        with patch("probe.read_credentials", return_value=stored), \
+                patch("probe.refresh_oauth_token", return_value={
+                    "access_token": "new-tok", "refresh_token": "ref-2", "expires_in": 28800,
+                }), \
+                patch("probe.write_credentials", side_effect=capture_write):
+            token = probe.refresh_session(failed_token="old-tok")
+        self.assertEqual(token, "new-tok")
+        self.assertEqual(written["claudeAiOauth"]["accessToken"], "new-tok")
+        self.assertEqual(written["claudeAiOauth"]["refreshToken"], "ref-2")
+        self.assertGreater(written["claudeAiOauth"]["expiresAt"], 1000)
+
+    def test_refresh_session_reuses_concurrently_refreshed_token(self):
+        first = {"claudeAiOauth": {"accessToken": "old-tok", "refreshToken": "ref-1", "expiresAt": 1000}}
+        second = {"claudeAiOauth": {"accessToken": "other-proc-tok", "refreshToken": "ref-2", "expiresAt": 9_999_999_999_000}}
+        with patch("probe.read_credentials", side_effect=[first, second]), \
+                patch("probe.refresh_oauth_token", side_effect=probe.AuthExpired("rotated")):
+            self.assertEqual(probe.refresh_session(failed_token="old-tok"), "other-proc-tok")
+
+    def test_write_credentials_uses_stdin_not_argv(self):
+        with patch("probe.read_keychain_account", return_value="alice"), \
+                patch("probe.subprocess.run", return_value=Mock(returncode=0)) as run:
+            ok = probe.write_credentials({"claudeAiOauth": {"accessToken": "secret-val"}})
+        self.assertTrue(ok)
+        self.assertEqual(run.call_args[0][0], ["/usr/bin/security", "-i"])
+        self.assertNotIn("secret-val", " ".join(run.call_args[0][0]))
+        self.assertIn(b"-X ", run.call_args.kwargs["input"])
+
+    def test_refresh_rate_limit_is_retryable(self):
+        error = urllib.error.HTTPError(probe.TOKEN_URL, 429, "Too Many Requests", {}, None)
+        with patch("probe.urllib.request.urlopen", side_effect=error):
+            with self.assertRaises(probe.Retryable):
+                probe.refresh_oauth_token("ref-1")
+
+
 if __name__ == "__main__":
     unittest.main()
