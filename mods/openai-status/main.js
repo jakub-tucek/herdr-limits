@@ -19,6 +19,23 @@ const opencodeGoShort = (w) => (w.kind === "session" ? "5h" : w.kind === "weekly
 const opencodeGoOrder = (w) => (w.kind === "session" ? 0 : w.kind === "weekly" ? 1 : w.kind === "monthly" ? 2 : 3);
 const copilotShort = (w) => (w.kind === "premium" ? "mo" : w.kind === "chat" ? "chat" : w.kind === "completions" ? "comp" : (w.window || "use"));
 const copilotOrder = (w) => (w.kind === "premium" ? 0 : w.kind === "chat" ? 1 : w.kind === "completions" ? 2 : 3);
+const prBadge = (state, branch, t) => {
+  const data = state.data;
+  const total = typeof data?.totalUnresolved === "number" && Number.isFinite(data.totalUnresolved)
+    ? Math.max(0, Math.round(data.totalUnresolved)) : null;
+  const stale = Boolean(state.error) && total !== null;
+  const here = branch && Array.isArray(data?.prs)
+    ? data.prs.filter((pr) => pr?.branch === branch).reduce((s, pr) => s + (pr.unresolvedCount || 0), 0)
+    : 0;
+  let label = state.error && !stale ? "PRs · unavailable"
+    : total === null ? (state.busy ? "PRs …" : "PRs —")
+    : total === 0 ? "PRs 0"
+    : here > 0 && here < total ? `PRs ${total} (${here} here)`
+    : here > 0 ? `PRs ${here} here`
+    : `PRs ${total} unresolved`;
+  if (stale) label = `${label} · stale`;
+  return { label, color: here > 0 ? t.blocked : null };
+};
 const agyParts = (windows) => {
   const gemini = windows.filter((w) => w.groupKey === "gemini").sort((a, b) => agyOrder(a) - agyOrder(b));
   if (!gemini.length) return [...windows].sort((a, b) => agyOrder(a) - agyOrder(b)).map((w) => `${agyShort(w)} ${left(w)}%`);
@@ -61,6 +78,9 @@ const PROVIDERS = [
     parts: (windows) => [...windows]
       .sort((a, b) => copilotOrder(a) - copilotOrder(b))
       .map((w) => `${copilotShort(w)} ${left(w)}%`) },
+  { id: "pr-comments", name: "PRs", mod: "pr-comments", width: 420, height: 360,
+    fallback: "Unable to read GitHub PR comments",
+    badge: prBadge },
 ];
 
 function activeProviders(config) {
@@ -124,30 +144,37 @@ export default class WorkspaceStatus extends View {
     });
   }
 
-  badge(provider) {
+  badge(provider, branch, t) {
     const state = this.limits[provider.id];
-    const windows = provider.windows(state.data)
-      .filter(w => typeof w.usedPercent === "number" && Number.isFinite(w.usedPercent))
-      .sort((a, b) => b.usedPercent - a.usedPercent);
-    const window = windows[0];
-    let reset = "";
-    if (window && typeof window.resetsAt === "number" && Number.isFinite(window.resetsAt)) {
-      const hours = Math.ceil((window.resetsAt - Date.now() / 1000) / 3600);
-      reset = hours <= 0 ? " · reset due" : hours >= 24
-        ? ` · resets in ${Math.floor(hours / 24)}d ${hours % 24}h`
-        : ` · resets in ${hours}h`;
+    let label;
+    let color = null;
+    if (provider.badge) {
+      ({ label, color } = provider.badge(state, branch, t));
+    } else {
+      const windows = provider.windows(state.data)
+        .filter(w => typeof w.usedPercent === "number" && Number.isFinite(w.usedPercent))
+        .sort((a, b) => b.usedPercent - a.usedPercent);
+      const window = windows[0];
+      let reset = "";
+      if (window && typeof window.resetsAt === "number" && Number.isFinite(window.resetsAt)) {
+        const hours = Math.ceil((window.resetsAt - Date.now() / 1000) / 3600);
+        reset = hours <= 0 ? " · reset due" : hours >= 24
+          ? ` · resets in ${Math.floor(hours / 24)}d ${hours % 24}h`
+          : ` · resets in ${hours}h`;
+      }
+      const parts = provider.parts(windows).join(" · ");
+      label = state.error && window ? `${provider.name} ${parts} · stale`
+        : state.error ? `${provider.name} · unavailable`
+        : window ? `${provider.name} ${parts}${reset}`
+        : state.busy ? `${provider.name} …` : `${provider.name} —`;
     }
-    const parts = provider.parts(windows).join(" · ");
-    const label = state.error && window ? `${provider.name} ${parts} · stale`
-      : state.error ? `${provider.name} · unavailable`
-      : window ? `${provider.name} ${parts}${reset}`
-      : state.busy ? `${provider.name} …` : `${provider.name} —`;
-    return div().id(`${provider.id}-limits-badge`).cursor_pointer().child(label)
-      .on_click((_e, cx) => {
-        if (state.error) this.refreshOne(provider, cx);
-        openOverlay({ mod: provider.mod, kind: "popup", width: 320, height: provider.height ?? 240,
-          props: { details: true, data: state.data, error: state.error } });
-      });
+    const el = div().id(`${provider.id}-limits-badge`).cursor_pointer().child(label);
+    if (color) el.text_color(color);
+    return el.on_click((_e, cx) => {
+      if (state.error) this.refreshOne(provider, cx);
+      openOverlay({ mod: provider.mod, kind: "popup", width: provider.width ?? 320, height: provider.height ?? 240,
+        props: { details: true, data: state.data, error: state.error, branch } });
+    });
   }
   // The palette key as actually bound, not a hardcoded one; without a
   // binding the hint stays useful ("commands") instead of lying.
@@ -171,7 +198,7 @@ export default class WorkspaceStatus extends View {
       .when(Boolean(space?.branch), el => el.child(label("branch", space.branch)))
       .child(h_flex().gap(6).items_center().child(div().size(6).rounded(3).bg(t.dim)).child(`${list.length} agents`)
         .when(needs > 0, el => el.child(div().text_color(t.blocked).child(`· ${needs} needs you`))))
-      .children(this.providers.map((provider) => this.badge(provider)))
+      .children(this.providers.map((provider) => this.badge(provider, space?.branch || null, t)))
       .child(div().flex_1())
       .child(div().id("palette").text_color(t.dim).on_click(() => run("app.palette")).child(this.hint(t)));
   }

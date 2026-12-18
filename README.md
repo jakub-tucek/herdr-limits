@@ -7,7 +7,8 @@ Herdr mods for watching local AI subscription limits in the status bar and detai
 - `antigravity-limits` — Antigravity / Gemini (`agy --print /usage --output-format json`)
 - `opencode-go-limits` — OpenCode Go (`opencode.db` / `auth.json` / `OPENCODE_API_KEY` -> `opencode.ai/zen/go/v1/usage`)
 - `copilot-limits` — GitHub Copilot (local Copilot OAuth token -> `api.github.com/copilot_internal/user`)
-- `openai-status` — Status bar mod combining all five badges
+- `pr-comments` — Unresolved GitHub PR review threads (`gh api graphql`, 1 call per poll, highlights active branch)
+- `openai-status` — Status bar mod combining all badges
 
 All probes are read-only, never start a turn, keep credentials in memory only, and whitelist usage fields so account IDs, emails, and raw error bodies are never printed or returned.
 
@@ -40,7 +41,7 @@ Or whitelist only the providers you want:
 { "enabled": ["openai", "claude", "antigravity", "opencode-go"] }
 ```
 
-Valid provider IDs: `openai`, `claude`, `antigravity`, `opencode-go`, `copilot`. The file is re-read on each refresh cycle (every 5 minutes) and on reload.
+Valid provider IDs: `openai`, `claude`, `antigravity`, `opencode-go`, `copilot`, `pr-comments`. The file is re-read on each refresh cycle (every 5 minutes) and on reload.
 
 ## Checks
 

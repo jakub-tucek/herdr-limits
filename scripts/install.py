@@ -17,6 +17,7 @@ MOD_FILES = {
     "antigravity-limits": ("probe.py", "model.js", "main.js", "mod.json"),
     "opencode-go-limits": ("probe.py", "model.js", "main.js", "mod.json"),
     "copilot-limits": ("probe.py", "model.js", "main.js", "mod.json"),
+    "pr-comments": ("probe.py", "model.js", "main.js", "mod.json"),
     "openai-status": ("main.js", "mod.json"),
 }
 
