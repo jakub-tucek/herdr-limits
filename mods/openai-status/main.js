@@ -1,6 +1,9 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, agents, theme, run, window, keys, exec, appHome, openOverlay, readTextFile } from "herdr";
+import { spaces, agents, theme, run, window, keys, exec, appHome, openOverlay, readTextFile, settings } from "herdr";
+import { STAGES, badgeText, pickStage } from "./model.js";
+
+const BRANCH_MAX = 220;
 
 // One badge per subscription. Each mod's probe reads only its own local account.
 const left = (w) => Math.max(0, Math.min(100, Math.round(100 - w.usedPercent)));
@@ -48,8 +51,9 @@ const PROVIDERS = [
   { id: "antigravity", name: "Gemini", mod: "antigravity-limits", height: 300,
     fallback: "Unable to read Antigravity limits",
     windows: (data) => data?.windows || [],
-    parts: agyParts },
-  { id: "opencode-go", name: "OpenCode Go", mod: "opencode-go-limits", height: 260,
+    parts: agyParts,
+    tight: (w) => `${w.groupKey === "3p" ? "3P" : agyShort(w)} ${left(w)}%` },
+  { id: "opencode-go", name: "OpenCode Go", short: "Go", mod: "opencode-go-limits", height: 260,
     fallback: "Unable to read OpenCode Go limits",
     windows: (data) => data?.windows || [],
     parts: (windows) => [...windows]
@@ -77,6 +81,7 @@ export default class WorkspaceStatus extends View {
     for (const provider of PROVIDERS) this.limits[provider.id] = { data: null, error: null, busy: false, retries: 0 };
     this.refresh(cx);
     cx.timer.every(300000, (cx) => this.refresh(cx));
+    this.width = 0;
   }
 
   refresh(cx) {
@@ -124,7 +129,7 @@ export default class WorkspaceStatus extends View {
     });
   }
 
-  badge(provider) {
+  reading(provider) {
     const state = this.limits[provider.id];
     const windows = provider.windows(state.data)
       .filter(w => typeof w.usedPercent === "number" && Number.isFinite(w.usedPercent))
@@ -137,18 +142,23 @@ export default class WorkspaceStatus extends View {
         ? ` · resets in ${Math.floor(hours / 24)}d ${hours % 24}h`
         : ` · resets in ${hours}h`;
     }
-    const parts = provider.parts(windows).join(" · ");
-    const label = state.error && window ? `${provider.name} ${parts} · stale`
-      : state.error ? `${provider.name} · unavailable`
-      : window ? `${provider.name} ${parts}${reset}`
-      : state.busy ? `${provider.name} …` : `${provider.name} —`;
-    return div().id(`${provider.id}-limits-badge`).cursor_pointer().child(label)
+    return { name: provider.name, short: provider.short, reset, error: state.error, busy: state.busy,
+      parts: provider.parts(windows),
+      tight: window ? provider.tight?.(window) ?? provider.parts([window])[0] : "",
+      percent: window ? left(window) : null };
+  }
+
+  badge(provider, reading, stage) {
+    const state = this.limits[provider.id];
+    return div().id(`${provider.id}-limits-badge`).flex_none().cursor_pointer()
+      .child(badgeText(reading, stage)).tooltip(badgeText(reading, STAGES[0]))
       .on_click((_e, cx) => {
         if (state.error) this.refreshOne(provider, cx);
         openOverlay({ mod: provider.mod, kind: "popup", width: 320, height: provider.height ?? 240,
           props: { details: true, data: state.data, error: state.error } });
       });
   }
+
   // The palette key as actually bound, not a hardcoded one; without a
   // binding the hint stays useful ("commands") instead of lying.
   hint(t) {
@@ -163,16 +173,32 @@ export default class WorkspaceStatus extends View {
   render() {
     const t = theme();
     const space = spaces().find(s => s.active);
-    const list = agents();
-    const needs = list.filter(a => a.status === "blocked").length;
-    const label = (icon, text) => h_flex().gap(6).items_center().child(svg(`mods/workspace-chrome/${icon}.svg`).size(13)).child(text);
-    return h_flex().size_full().px(14).gap(16).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
-      .child(label(space?.machine ? "server" : "monitor", space?.machine ?? "This computer"))
-      .when(Boolean(space?.branch), el => el.child(label("branch", space.branch)))
-      .child(h_flex().gap(6).items_center().child(div().size(6).rounded(3).bg(t.dim)).child(`${list.length} agents`)
-        .when(needs > 0, el => el.child(div().text_color(t.blocked).child(`· ${needs} needs you`))))
-      .children(this.providers.map((provider) => this.badge(provider)))
-      .child(div().flex_1())
-      .child(div().id("palette").text_color(t.dim).on_click(() => run("app.palette")).child(this.hint(t)));
+    const needs = agents().filter(a => a.status === "blocked").length;
+    const machine = space?.machine ?? "This computer";
+    const needsText = needs > 0 ? `${needs} needs you` : null;
+    const hint = this.hint(t);
+    const readings = this.providers.map((provider) => [provider, this.reading(provider)]);
+    const stage = pickStage(this.width, (s) => [
+      { text: machine, extra: 19 },
+      ...(space?.branch && s.branch ? [{ text: space.branch, extra: 19, max: BRANCH_MAX }] : []),
+      ...(needsText ? [{ text: needsText }] : []),
+      ...readings.map(([, reading]) => ({ text: badgeText(reading, s) })),
+      { text: hint },
+    ], { gap: 16, padding: 14 });
+    const label = (icon, text) => h_flex().gap(6).items_center().min_w(0)
+      .child(svg(`mods/workspace-chrome/${icon}.svg`).size(13).flex_none()).child(div().min_w(0).truncate().child(text));
+    return h_flex().id("workspace-status").size_full().px(14).gap(16).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
+      .on_size_change((size, cx) => {
+        const width = size.width / (settings().zoom || 1);
+        if (width === this.width) return;
+        this.width = width;
+        cx.notify();
+      })
+      .child(label(space?.machine ? "server" : "monitor", machine).flex_none())
+      .when(Boolean(space?.branch) && stage.branch, el => el.child(label("branch", space.branch).max_w(BRANCH_MAX)))
+      .when(Boolean(needsText), el => el.child(div().flex_none().text_color(t.blocked).child(needsText)))
+      .child(h_flex().flex_1().min_w(0).overflow_hidden().gap(16).items_center()
+        .children(readings.map(([provider, reading]) => this.badge(provider, reading, stage))))
+      .child(div().id("palette").flex_none().text_color(t.dim).on_click(() => run("app.palette")).child(hint));
   }
 }

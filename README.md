@@ -9,6 +9,8 @@ Herdr mods for watching local AI subscription limits in the status bar and detai
 - `copilot-limits` — GitHub Copilot (local Copilot OAuth token -> `api.github.com/copilot_internal/user`)
 - `openai-status` — Status bar mod combining all five badges
 
+The status bar adapts to its width: it drops reset times first, then the branch, then every window except 5-hour, weekly and the tightest one. On very narrow windows it shortens names and shows only the tightest window. Agents that need you still show. Hover a badge for its full text or click it for details.
+
 All probes are read-only, never start a turn, keep credentials in memory only, and whitelist usage fields so account IDs, emails, and raw error bodies are never printed or returned.
 
 ## Install

@@ -17,7 +17,7 @@ MOD_FILES = {
     "antigravity-limits": ("probe.py", "model.js", "main.js", "mod.json"),
     "opencode-go-limits": ("probe.py", "model.js", "main.js", "mod.json"),
     "copilot-limits": ("probe.py", "model.js", "main.js", "mod.json"),
-    "openai-status": ("main.js", "mod.json"),
+    "openai-status": ("model.js", "main.js", "mod.json"),
 }
 
 
@@ -46,10 +46,15 @@ def validate_target(target, files, receipt, force):
         raise ValueError(f"Not a mod directory: {target}")
     if force:
         return
-    if not isinstance(receipt, dict) or receipt.get("project") != PROJECT or set(receipt.get("files", {})) != set(files):
+    if not isinstance(receipt, dict) or receipt.get("project") != PROJECT or not receipt.get("files") or not set(receipt["files"]) <= set(files):
         raise ValueError(f"Existing mod has no matching receipt: {target}. Re-run with --force to replace (a backup is kept).")
     for name in files:
         file = target / name
+        if name not in receipt["files"]:
+            # A newer release may add files; never replace one we did not install.
+            if file.exists() or file.is_symlink():
+                raise ValueError(f"Unexpected file in installed mod: {file}. Re-run with --force to replace (a backup is kept).")
+            continue
         if file.is_symlink() or not file.is_file() or digest(file) != receipt["files"][name]:
             raise ValueError(f"Installed mod changed locally: {file}. Re-run with --force to replace (a backup is kept).")
 
