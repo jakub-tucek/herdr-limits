@@ -1,5 +1,7 @@
 # Herdr Limits
 
+> **Moved to [herdr-watcher](https://github.com/jakub-tucek/herdr-watcher)**, with full history. This repo is archived.
+
 Herdr mods for watching local AI subscription limits in the status bar and details popups:
 
 - `openai-limits` — OpenAI Codex (`codex app-server`, read-only)
